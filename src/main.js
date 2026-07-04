@@ -68,6 +68,12 @@ const views = {
         label: "Emails",
         title: "Email Management",
         subtitle: "Manage shared email credentials and assigned mailboxes for client portals."
+    },
+    tickets: {
+        icon: "fa-ticket",
+        label: "Support Tickets",
+        title: "Support Tickets",
+        subtitle: "Review and manage support requests raised by company workspace users."
     }
 };
 
@@ -79,13 +85,16 @@ let state = {
     emails: [],
     // billingRecords removed
     contactMessages: [],
+    supportTickets: [],
     emailSearch: "",
     userSearch: "",
     userCompanyFilter: "",
     userRoleFilter: "",
     // billingCompanyFilter removed
     contactStatusFilter: "",
-    contactSearch: ""
+    contactSearch: "",
+    ticketStatusFilter: "",
+    ticketSearch: ""
 };
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -105,11 +114,12 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 async function loadData() {
-    const [companies, users, emails, contactMessages] = await Promise.all([
+    const [companies, users, emails, contactMessages, supportTickets] = await Promise.all([
         safeList("companies"),
         safeList("users"),
         safeList("emails"),
-        safeList("contact_messages")
+        safeList("contact_messages"),
+        safeList("supportTickets")
     ]);
 
     state = {
@@ -117,7 +127,8 @@ async function loadData() {
         companies,
         users,
         emails,
-        contactMessages
+        contactMessages,
+        supportTickets
     };
 
     // Add utility to window to fix misaligned user IDs
@@ -294,6 +305,8 @@ function renderView() {
             return renderContacts();
         case "emails":
             return renderEmails();
+        case "tickets":
+            return renderTickets();
         default:
             return renderOverview();
     }
@@ -946,6 +959,109 @@ function renderArchitecture() {
     `;
 }
 
+function renderTickets() {
+    const allTickets = state.supportTickets || [];
+    const statusFilter = state.ticketStatusFilter || "";
+    const search = (state.ticketSearch || "").toLowerCase();
+
+    let filtered = allTickets;
+    if (statusFilter) filtered = filtered.filter(t => t.status === statusFilter);
+    if (search) filtered = filtered.filter(t =>
+        (t.subject || "").toLowerCase().includes(search) ||
+        (t.submittedBy?.name || "").toLowerCase().includes(search) ||
+        (t.submittedBy?.email || "").toLowerCase().includes(search) ||
+        (t.companyId || "").toLowerCase().includes(search)
+    );
+
+    const openCount = allTickets.filter(t => t.status === "Open").length;
+    const inProgressCount = allTickets.filter(t => t.status === "In Progress").length;
+    const resolvedCount = allTickets.filter(t => t.status === "Resolved").length;
+
+    return `
+        <div class="space-y-8 animate-fade-in">
+            <section class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                ${metric("Total Tickets", allTickets.length, "fa-ticket", "indigo", "All submissions")}
+                ${metric("Open", openCount, "fa-circle-exclamation", "rose", "Awaiting action")}
+                ${metric("In Progress", inProgressCount, "fa-spinner", "amber", "Being resolved")}
+                ${metric("Resolved", resolvedCount, "fa-circle-check", "emerald", "Completed")}
+            </section>
+
+            <div class="bg-white/90 backdrop-blur-lg border border-slate-200 rounded-3xl shadow-lg shadow-slate-200/40 overflow-hidden">
+                <div class="p-6 border-b border-slate-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-slate-50/50">
+                    <div>
+                        <h3 class="text-lg font-black text-slate-800">Support Ticket Queue</h3>
+                        <p class="text-xs text-slate-500 font-medium">Manage tickets raised by workspace users</p>
+                    </div>
+                    <div class="flex items-center gap-3 flex-wrap">
+                        <input id="ticketSearch" type="text" placeholder="Search tickets..." value="${escapeHtml(state.ticketSearch)}" class="min-h-[38px] px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm outline-none focus:border-pink-500 focus:ring-4 focus:ring-pink-500/10 transition-all w-48">
+                        <select id="ticketStatusFilter" class="min-h-[38px] px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm outline-none focus:border-blue-500 transition-all">
+                            <option value="">All Status</option>
+                            <option value="Open" ${statusFilter === "Open" ? "selected" : ""}>Open</option>
+                            <option value="In Progress" ${statusFilter === "In Progress" ? "selected" : ""}>In Progress</option>
+                            <option value="Resolved" ${statusFilter === "Resolved" ? "selected" : ""}>Resolved</option>
+                        </select>
+                    </div>
+                </div>
+
+                ${filtered.length === 0
+                    ? `<div class="p-12 text-center"><p class="text-slate-400 font-bold">No tickets found.</p></div>`
+                    : `<div class="table-wrap overflow-x-auto">
+                        <table class="w-full text-left">
+                            <thead>
+                                <tr class="border-b border-slate-200 text-[10px] font-black uppercase tracking-widest text-slate-500">
+                                    <th class="px-6 py-4">Subject</th>
+                                    <th class="px-6 py-4">Submitted By</th>
+                                    <th class="px-6 py-4">Company</th>
+                                    <th class="px-6 py-4">Status</th>
+                                    <th class="px-6 py-4">Date</th>
+                                    <th class="px-6 py-4">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100">
+                                ${filtered.map(ticket => {
+                                    const statusColors = {
+                                        "Open": "bg-red-50 text-red-700 border-red-200",
+                                        "In Progress": "bg-amber-50 text-amber-700 border-amber-200",
+                                        "Resolved": "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    };
+                                    const badgeClass = statusColors[ticket.status] || statusColors["Open"];
+                                    const date = ticket.createdAt?.seconds ? new Date(ticket.createdAt.seconds * 1000) : new Date(ticket.createdAt || 0);
+                                    return `
+                                        <tr class="hover:bg-slate-50 transition-colors">
+                                            <td class="px-6 py-4">
+                                                <div class="font-bold text-slate-800 text-sm">${escapeHtml(ticket.subject || "No Subject")}</div>
+                                                <div class="text-xs text-slate-500 mt-1 truncate max-w-xs">${escapeHtml((ticket.description || "").slice(0, 80))}${(ticket.description || "").length > 80 ? "..." : ""}</div>
+                                            </td>
+                                            <td class="px-6 py-4">
+                                                <div class="font-bold text-slate-700 text-sm">${escapeHtml(ticket.submittedBy?.name || "Unknown")}</div>
+                                                <div class="text-xs text-slate-400">${escapeHtml(ticket.submittedBy?.email || "")}</div>
+                                            </td>
+                                            <td class="px-6 py-4 text-xs font-semibold text-slate-600">${escapeHtml(ticket.companyId || "N/A")}</td>
+                                            <td class="px-6 py-4">
+                                                <select class="ticket-status-selector px-2 py-1 text-xs font-bold rounded-lg border ${badgeClass} outline-none cursor-pointer" data-ticket-id="${ticket.id}">
+                                                    <option value="Open" ${ticket.status === "Open" ? "selected" : ""}>Open</option>
+                                                    <option value="In Progress" ${ticket.status === "In Progress" ? "selected" : ""}>In Progress</option>
+                                                    <option value="Resolved" ${ticket.status === "Resolved" ? "selected" : ""}>Resolved</option>
+                                                </select>
+                                            </td>
+                                            <td class="px-6 py-4 text-xs font-medium text-slate-500">${formatDateTime(date)}</td>
+                                            <td class="px-6 py-4">
+                                                <button class="text-xs font-bold text-red-500 hover:text-red-700 transition-colors" data-delete-ticket="${ticket.id}" title="Delete ticket">
+                                                    <i class="fas fa-trash-can"></i>
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    `;
+                                }).join("")}
+                            </tbody>
+                        </table>
+                    </div>`
+                }
+            </div>
+        </div>
+    `;
+}
+
 function bindShellEvents() {
     document.querySelectorAll("[data-view]").forEach((button) => {
         button.addEventListener("click", () => {
@@ -1095,6 +1211,46 @@ function bindViewEvents() {
     // AI Credits adjustment history buttons
     document.querySelectorAll("[data-view-credit-logs]").forEach((button) => {
         button.addEventListener("click", () => showAiCreditsHistoryModal(button.dataset.viewCreditLogs));
+    });
+
+    // Tickets View Interactions
+    document.getElementById("ticketSearch")?.addEventListener("input", (event) => {
+        state.ticketSearch = event.target.value || "";
+        renderShell();
+        const input = document.getElementById("ticketSearch");
+        if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+    });
+    document.getElementById("ticketStatusFilter")?.addEventListener("change", (event) => {
+        state.ticketStatusFilter = event.target.value || "";
+        renderShell();
+    });
+    document.querySelectorAll(".ticket-status-selector").forEach((select) => {
+        select.addEventListener("change", async (event) => {
+            const id = event.target.dataset.ticketId;
+            const newStatus = event.target.value;
+            try {
+                await updateRecord("supportTickets", id, { status: newStatus });
+                toast("Ticket status updated");
+                await loadData();
+                renderShell();
+            } catch (error) {
+                toast("Failed to update ticket status", true);
+            }
+        });
+    });
+    document.querySelectorAll("[data-delete-ticket]").forEach((button) => {
+        button.addEventListener("click", async () => {
+            const id = button.dataset.deleteTicket;
+            if (!confirm("Delete this ticket permanently?")) return;
+            try {
+                await deleteRecord("supportTickets", id);
+                toast("Ticket deleted");
+                await loadData();
+                renderShell();
+            } catch (error) {
+                toast("Failed to delete ticket", true);
+            }
+        });
     });
 }
 
@@ -1910,6 +2066,7 @@ function primaryActionLabel() {
     if (state.view === "roles") return "Assign Role";
     if (state.view === "billing") return "Create Record";
     if (state.view === "emails") return "Add Email";
+    if (state.view === "tickets") return "Sync Tickets";
     return "New Record";
 }
 
