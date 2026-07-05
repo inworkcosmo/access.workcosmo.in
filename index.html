@@ -78,6 +78,73 @@
             ::-webkit-scrollbar-thumb:hover {
                 background: #94a3b8;
             }
+
+            /* --- Compact UI Overrides for Control Center --- */
+            html {
+                font-size: 13.5px !important;
+            }
+
+            .p-10 { padding: 1.5rem !important; }
+            .p-8 { padding: 1.25rem !important; }
+            .p-6 { padding: 1rem !important; }
+            .p-5 { padding: 0.8rem !important; }
+            .p-4 { padding: 0.75rem !important; }
+            .py-6 { padding-top: 0.75rem !important; padding-bottom: 0.75rem !important; }
+            .py-4 { padding-top: 0.5rem !important; padding-bottom: 0.5rem !important; }
+            .px-6 { padding-left: 0.75rem !important; padding-right: 0.75rem !important; }
+            .px-4 { padding-left: 0.5rem !important; padding-right: 0.5rem !important; }
+            
+            .rounded-3xl { border-radius: 16px !important; }
+            .rounded-2xl { border-radius: 12px !important; }
+            .rounded-xl { border-radius: 8px !important; }
+            
+            .text-4xl { font-size: 1.75rem !important; }
+            .text-3xl { font-size: 1.5rem !important; }
+            .text-2xl { font-size: 1.25rem !important; }
+            .text-xl { font-size: 1.1rem !important; }
+            .text-lg { font-size: 0.95rem !important; }
+            .text-base { font-size: 0.85rem !important; }
+            .text-sm { font-size: 0.78rem !important; }
+            .text-xs { font-size: 0.7rem !important; }
+            
+            .gap-8 { gap: 1.25rem !important; }
+            .gap-6 { gap: 1rem !important; }
+            .gap-4 { gap: 0.75rem !important; }
+            
+            @media (min-width: 768px) {
+                .md\:grid-cols-\[320px_1fr\] {
+                    grid-template-columns: 240px 1fr !important;
+                }
+            }
+
+            aside {
+                gap: 1rem !important;
+                padding: 1rem !important;
+            }
+            aside .w-14 {
+                width: 2.75rem !important;
+                height: 2.75rem !important;
+            }
+            aside .w-14 i {
+                font-size: 1.25rem !important;
+            }
+            aside nav button {
+                padding-top: 0.75rem !important;
+                padding-bottom: 0.75rem !important;
+                border-radius: 10px !important;
+            }
+
+            input, select, textarea, button {
+                font-size: 0.85rem !important;
+            }
+            
+            table {
+                width: 100% !important;
+            }
+            table th, table td {
+                padding: 0.6rem 0.8rem !important;
+                font-size: 0.82rem !important;
+            }
         </style>
     </head>
 
