@@ -8,22 +8,6 @@ export const COMPANY_MODULES = Object.freeze([
         tone: "blue"
     },
     {
-        key: "core",
-        label: "Core",
-        description: "Employee records, documents, and HR operations.",
-        icon: "fa-id-card-clip",
-        featureKey: "coreModule",
-        tone: "purple"
-    },
-    {
-        key: "perform",
-        label: "Perform",
-        description: "Goals, performance cycles, and reviews.",
-        icon: "fa-chart-line",
-        featureKey: "performModule",
-        tone: "emerald"
-    },
-    {
         key: "ai",
         label: "AI",
         description: "AI insights, parsing, and automation. Uses AI credits.",

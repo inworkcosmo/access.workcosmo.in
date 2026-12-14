@@ -8,6 +8,7 @@
     "format": "npx prettier --write \"src/**/*.js\" \"*.html\""
   },
   "dependencies": {
-    "firebase": "^10.0.0"
+    "firebase": "^10.0.0",
+    "firebase-admin": "^13.9.0"
   }
 }

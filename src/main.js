@@ -11,7 +11,17 @@ import {
     hasPermission
 } from "./services/accessControlService.js";
 import { watchAuth, login, logout, loadAccessSession } from "./services/authService.js";
-import { createCompanyWorkspace, getCompanyUsers, inviteUser, assignRole, updateCompanyWorkspace } from "./services/companyService.js";
+import {
+    DEFAULT_BASE_CHARGE,
+    DEFAULT_CHECKPOINTS,
+    normalizeCheckpoints,
+    calculateCheckpointBilling,
+    createCompanyWorkspace,
+    getCompanyUsers,
+    inviteUser,
+    assignRole,
+    updateCompanyWorkspace
+} from "./services/companyService.js";
 import {
     createRecord,
     listCollection,
@@ -25,7 +35,7 @@ import {
 import { escapeHtml, formatDate, formatDateTime, inr, initials, percent } from "./utils/format.js";
 import { toast } from "./utils/toast.js";
 import { listSystemRoles } from "./services/roleService.js";
-import { secondaryAuth } from "./services/firebase.js";
+import { auth, secondaryAuth } from "./services/firebase.js";
 import { createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
 import { openModal } from "./components/modal.js";
 
@@ -389,7 +399,7 @@ function renderOverview() {
                                 <div class="font-bold text-slate-800">Module System</div>
                                 <span class="px-2 py-1 bg-green-100 text-green-700 text-xs font-bold rounded-lg">ACTIVE</span>
                             </div>
-                            <p class="text-sm text-slate-600">4 core modules enabled: Hire, Core, Perform, AI</p>
+                            <p class="text-sm text-slate-600">2 active modules enabled: Hire, AI</p>
                         </div>
                         <div class="p-4 rounded-xl bg-white border border-slate-100 hover:border-emerald-200 transition-all">
                             <div class="flex justify-between items-start mb-2">
@@ -424,18 +434,10 @@ function renderOverview() {
                     <h3 class="text-xl font-black text-slate-800 flex items-center gap-2"><i class="fas fa-star text-purple-600"></i> Available Features</h3>
                     <p class="text-sm text-slate-600 font-medium mt-1">Platform capabilities and modules</p>
                 </div>
-                <div class="p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div class="p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div class="p-4 rounded-xl border-2 border-blue-200 bg-blue-50 hover:bg-blue-100 transition-all">
                         <div class="font-bold text-blue-900 mb-1 flex items-center gap-2"><i class="fas fa-users-rays"></i> Hire Module</div>
                         <p class="text-sm text-blue-700">Recruitment & hiring workflows</p>
-                    </div>
-                    <div class="p-4 rounded-xl border-2 border-purple-200 bg-purple-50 hover:bg-purple-100 transition-all">
-                        <div class="font-bold text-purple-900 mb-1 flex items-center gap-2"><i class="fas fa-id-card-clip"></i> Core Module</div>
-                        <p class="text-sm text-purple-700">Employee & HR operations</p>
-                    </div>
-                    <div class="p-4 rounded-xl border-2 border-emerald-200 bg-emerald-50 hover:bg-emerald-100 transition-all">
-                        <div class="font-bold text-emerald-900 mb-1 flex items-center gap-2"><i class="fas fa-chart-line"></i> Perform Module</div>
-                        <p class="text-sm text-emerald-700">Performance reviews & goals</p>
                     </div>
                     <div class="p-4 rounded-xl border-2 border-orange-200 bg-orange-50 hover:bg-orange-100 transition-all">
                         <div class="font-bold text-orange-900 mb-1 flex items-center gap-2"><i class="fas fa-brain"></i> AI Module</div>
@@ -1349,29 +1351,22 @@ async function handleProvisionRequest(requestId) {
         return;
     }
 
-    // 2. Register Firebase Auth Account using Secondary Auth
-    const tempPassword = "WorkCosmo@2026!"; // Temporary password for initial provisioning
-    let firebaseUser;
+    // 2. Provision Firebase Auth Account automatically via API
+    let provisioned;
     try {
-        toast("Creating secure login credentials...", false);
-        const authCredential = await createUserWithEmailAndPassword(secondaryAuth, request.buyerEmail, tempPassword);
-        firebaseUser = authCredential.user;
+        toast("Provisioning secure login credentials...", false);
+        provisioned = await provisionAccountAutomated({
+            email: request.buyerEmail,
+            name: request.buyerName,
+            companyId: companySlug,
+            companyName: request.companyName
+        });
     } catch (authError) {
-        if (authError.code === "auth/email-already-in-use") {
-            const uid = prompt(
-                "An authentication account with this email already exists.\nIf you want to link to their existing account, enter their Firebase UID from the console below (or click Cancel):"
-            );
-            if (!uid) {
-                toast("Provisioning cancelled.", true);
-                return;
-            }
-            firebaseUser = { uid, email: request.buyerEmail };
-        } else {
-            console.error("Auth Creation Error:", authError);
-            toast("Failed to create Auth user: " + authError.message, true);
-            return;
-        }
+        console.error("Auth Creation Error:", authError);
+        toast("Failed to create Auth user: " + authError.message, true);
+        return;
     }
+    const firebaseUser = { uid: provisioned.uid, email: provisioned.email };
 
     // 3. Update subscription record fields first so resolver gets correct tier configuration
     await updateRecord("subscriptions", request.id, {
@@ -1797,6 +1792,7 @@ function companyTable(companies) {
                 const limit = Number(company.userLimit || 1);
                 const aiEnabled = isAiModuleEnabled(company);
                 const aiRemaining = companyAiCreditsRemaining(company);
+                const billing = calculateCheckpointBilling(company, used);
                 return `
                             <tr class="hover:bg-slate-50 transition-colors">
                                 <td class="px-6 py-4">
@@ -1804,8 +1800,8 @@ function companyTable(companies) {
                                     <div class="text-[10px] text-slate-500 font-medium">${escapeHtml(company.id)}</div>
                                 </td>
                                 <td class="px-6 py-4">
-                                    <div class="font-semibold text-xs text-slate-700">${escapeHtml(company.pricing || "₹0/mo")}</div>
-                                    <div class="text-[9px] text-slate-400 font-bold uppercase">${escapeHtml(company.billingCycle || "monthly")}</div>
+                                    <div class="font-bold text-xs text-slate-800">₹${billing.totalMonthly.toLocaleString("en-IN")}/mo</div>
+                                    <div class="text-[10px] text-slate-500">Base ₹${billing.baseCharge.toLocaleString("en-IN")}${billing.extraTotal > 0 ? ` + ₹${billing.extraTotal.toLocaleString("en-IN")} extra` : ""}</div>
                                 </td>
                                 <td class="px-6 py-4">${badge(company.status || "active", statusTone(company.status))}</td>
                                 <td class="px-6 py-4">
@@ -2179,8 +2175,8 @@ function showCompanyModal() {
             </div>
             <div class="grid gap-4 grid-cols-2 mt-2">
                 <div class="grid gap-1.5">
-                    <label for="pricing" class="text-sm font-bold text-slate-700">Pricing</label>
-                    <input id="pricing" placeholder="e.g. ₹2999/mo" required class="w-full min-h-[42px] px-3 py-2 bg-white border border-slate-200 rounded-xl text-slate-900 outline-none focus:border-pink-500 focus:ring-4 focus:ring-pink-500/10 transition-all">
+                    <label for="baseCharge" class="text-sm font-bold text-slate-700">Base Monthly Charge (₹)</label>
+                    <input id="baseCharge" type="number" min="0" value="${DEFAULT_BASE_CHARGE}" required class="w-full min-h-[42px] px-3 py-2 bg-white border border-slate-200 rounded-xl text-slate-900 outline-none focus:border-pink-500 focus:ring-4 focus:ring-pink-500/10 transition-all">
                 </div>
                 <div class="grid gap-1.5">
                     <label for="billingCycle" class="text-sm font-bold text-slate-700">Billing Cycle</label>
@@ -2191,6 +2187,7 @@ function showCompanyModal() {
                     </select>
                 </div>
             </div>
+            ${renderCheckpointEditor(DEFAULT_CHECKPOINTS)}
             <div class="grid gap-1.5 mt-2">
                 <label for="ownerName" class="text-sm font-bold text-slate-700">Owner Name</label>
                 <input id="ownerName" required class="w-full min-h-[42px] px-3 py-2 bg-white border border-slate-200 rounded-xl text-slate-900 outline-none focus:border-pink-500 focus:ring-4 focus:ring-pink-500/10 transition-all">
@@ -2207,54 +2204,52 @@ function showCompanyModal() {
                 return;
             }
 
-            const ownerEmail = document.getElementById("ownerEmail").value.trim();
+            const ownerEmail = document.getElementById("ownerEmail").value.trim().toLowerCase();
             const ownerName = document.getElementById("ownerName").value.trim();
-            const tempPassword = "WorkCosmo@2026!";
+            const companyNameVal = document.getElementById("companyName").value.trim();
+            const baseCharge = Number(document.getElementById("baseCharge").value || DEFAULT_BASE_CHARGE);
+            const customCheckpoints = readCheckpointEditor();
 
-            let firebaseUser;
+            let provisioned;
             try {
-                toast("Creating secure login credentials...", false);
-                const authCredential = await createUserWithEmailAndPassword(secondaryAuth, ownerEmail, tempPassword);
-                firebaseUser = authCredential.user;
-            } catch (authError) {
-                if (authError.code === "auth/email-already-in-use") {
-                    const uid = prompt(
-                        "An authentication account with this email already exists.\nIf you want to link to their existing account, enter their Firebase UID below (or click Cancel):"
-                    );
-                    if (!uid) {
-                        toast("Provisioning cancelled.", true);
-                        return;
-                    }
-                    firebaseUser = { uid, email: ownerEmail };
-                } else {
-                    console.error("Auth Creation Error:", authError);
-                    toast("Failed to create Auth user: " + authError.message, true);
-                    return;
-                }
+                toast("Provisioning Auth & sending onboarding email...", false);
+                provisioned = await provisionAccountAutomated({
+                    email: ownerEmail,
+                    name: ownerName,
+                    companyId: companySubdomain,
+                    companyName: companyNameVal
+                });
+            } catch (err) {
+                toast("Account provisioning failed: " + err.message, true);
+                return;
             }
 
-            const companyId = await createCompanyWorkspace({
+            await createCompanyWorkspace({
                 companyId: companySubdomain,
-                companyName: document.getElementById("companyName").value.trim(),
-                userLimit: Number(document.getElementById("userLimit").value || 1),
+                companyName: companyNameVal,
+                userLimit: Number(document.getElementById("userLimit").value || 5),
                 modulesEnabled: readCompanyModuleToggles(),
                 aiCredits: Number(document.getElementById("aiCredits").value || 0),
                 jobPostingCredits: Number(document.getElementById("jobPostingCredits").value || 0),
-                pricing: document.getElementById("pricing").value.trim(),
+                baseCharge,
+                customCheckpoints,
+                pricing: `₹${baseCharge.toLocaleString("en-IN")}/mo`,
                 billingCycle: document.getElementById("billingCycle").value,
-                ownerId: firebaseUser.uid,
-                ownerName: ownerName,
-                ownerEmail: ownerEmail
+                ownerId: provisioned.uid,
+                ownerName,
+                ownerEmail
             });
 
             await loadData();
             renderShell();
 
-            const credentialsText = `Space URL: https://space.workcosmo.in\nClient ID: ${companySubdomain}\nHire URL: https://hire.workcosmo.in/${companySubdomain}\nAdmin Email: ${ownerEmail}\nDefault Password: ${tempPassword}`;
+            const emailNote = provisioned.emailResult?.sent
+                ? "Onboarding email sent automatically via Resend."
+                : `Email not sent (${provisioned.emailResult?.reason || "manual"}).`;
+            const pwdLine = provisioned.tempPassword ? `\nTemporary Password: ${provisioned.tempPassword}` : "";
+            const credentialsText = `Space URL: https://space.workcosmo.in\nClient ID: ${companySubdomain}\nEmail: ${ownerEmail}${pwdLine}`;
             navigator.clipboard?.writeText(credentialsText);
-            alert(
-                `🎉 Workspace Provisioned Successfully!\n\nCredentials have been COPIED to your clipboard:\n\n${credentialsText}\n\nYou can now paste this directly into an email to your client.`
-            );
+            alert(`Workspace Provisioned!\n${emailNote}\n\nCredentials copied to clipboard:\n${credentialsText}`);
             close();
         }
     });
@@ -2303,8 +2298,8 @@ function showEditCompanyModal(company) {
             </div>
             <div class="grid gap-4 grid-cols-2 mt-2">
                 <div class="grid gap-1.5">
-                    <label for="editPricing" class="text-sm font-bold text-slate-700">Pricing</label>
-                    <input id="editPricing" value="${escapeHtml(company.pricing || "")}" required class="w-full min-h-[42px] px-3 py-2 bg-white border border-slate-200 rounded-xl text-slate-900 outline-none focus:border-pink-500 focus:ring-4 focus:ring-pink-500/10 transition-all">
+                    <label for="editBaseCharge" class="text-sm font-bold text-slate-700">Base Monthly Charge (₹)</label>
+                    <input id="editBaseCharge" type="number" min="0" value="${Number(company.baseCharge ?? DEFAULT_BASE_CHARGE)}" required class="w-full min-h-[42px] px-3 py-2 bg-white border border-slate-200 rounded-xl text-slate-900 outline-none focus:border-pink-500 focus:ring-4 focus:ring-pink-500/10 transition-all">
                 </div>
                 <div class="grid gap-1.5">
                     <label for="editBillingCycle" class="text-sm font-bold text-slate-700">Billing Cycle</label>
@@ -2315,6 +2310,7 @@ function showEditCompanyModal(company) {
                     </select>
                 </div>
             </div>
+            ${renderCheckpointEditor(calculateCheckpointBilling(company, userCount(company.id)).breakdown)}
             <div class="grid gap-1.5 mt-2">
                 <label for="editStatus" class="text-sm font-bold text-slate-700">Status</label>
                 <select id="editStatus" class="w-full min-h-[42px] px-3 py-2 bg-white border border-slate-200 rounded-xl text-slate-900 outline-none focus:border-pink-500 focus:ring-4 focus:ring-pink-500/10 transition-all">
@@ -2343,11 +2339,15 @@ function showEditCompanyModal(company) {
         `,
         onSubmit: async (_e, _form, close) => {
             const nextModules = readCompanyModuleToggles();
+            const baseCharge = Number(document.getElementById("editBaseCharge").value || DEFAULT_BASE_CHARGE);
+            const customCheckpoints = readCheckpointEditor();
             await updateCompanyWorkspace(company.id, {
                 companyName: document.getElementById("editCompanyName").value.trim(),
                 userLimit: Number(document.getElementById("editUserLimit").value || 1),
                 jobPostingCredits: Number(document.getElementById("editJobPostingCredits").value || 0),
-                pricing: document.getElementById("editPricing").value.trim(),
+                baseCharge,
+                customCheckpoints,
+                pricing: `₹${baseCharge.toLocaleString("en-IN")}/mo`,
                 billingCycle: document.getElementById("editBillingCycle").value,
                 status: document.getElementById("editStatus").value,
                 modulesEnabled: nextModules,
@@ -2409,37 +2409,28 @@ function showUserModal() {
                 return;
             }
 
-            const inviteEmail = document.getElementById("inviteEmail").value.trim();
+            const inviteEmail = document.getElementById("inviteEmail").value.trim().toLowerCase();
             const inviteName = document.getElementById("inviteName").value.trim();
             const inviteRole = document.getElementById("inviteRole").value;
-            const tempPassword = "WorkCosmo@2026!";
 
-            let firebaseUser;
+            let provisioned;
             try {
-                toast("Creating secure login credentials...", false);
-                const authCredential = await createUserWithEmailAndPassword(secondaryAuth, inviteEmail, tempPassword);
-                firebaseUser = authCredential.user;
-            } catch (authError) {
-                if (authError.code === "auth/email-already-in-use") {
-                    const uid = prompt(
-                        "An authentication account with this email already exists.\nIf you want to link to their existing account, enter their Firebase UID below (or click Cancel):"
-                    );
-                    if (!uid) {
-                        toast("Provisioning cancelled.", true);
-                        return;
-                    }
-                    firebaseUser = { uid, email: inviteEmail };
-                } else {
-                    console.error("Auth Creation Error:", authError);
-                    toast("Failed to create Auth user: " + authError.message, true);
-                    return;
-                }
+                toast("Provisioning user & sending Space invite...", false);
+                provisioned = await provisionAccountAutomated({
+                    email: inviteEmail,
+                    name: inviteName,
+                    companyId: company.id,
+                    companyName: company.companyName
+                });
+            } catch (err) {
+                toast("Account provisioning failed: " + err.message, true);
+                return;
             }
 
             await inviteUser({
                 company,
                 activeUserCount,
-                userId: firebaseUser.uid,
+                userId: provisioned.uid,
                 name: inviteName,
                 email: inviteEmail,
                 role: inviteRole
@@ -2447,11 +2438,13 @@ function showUserModal() {
             await loadData();
             renderShell();
 
-            const credentialsText = `Space URL: https://space.workcosmo.in\nClient ID: ${company.id}\nEmail: ${inviteEmail}\nDefault Password: ${tempPassword}`;
+            const emailNote = provisioned.emailResult?.sent
+                ? "Onboarding email sent automatically via Resend."
+                : `Email not sent (${provisioned.emailResult?.reason || "manual"}).`;
+            const pwdLine = provisioned.tempPassword ? `\nTemporary Password: ${provisioned.tempPassword}` : "";
+            const credentialsText = `Space URL: https://space.workcosmo.in\nClient ID: ${company.id}\nEmail: ${inviteEmail}${pwdLine}`;
             navigator.clipboard?.writeText(credentialsText);
-            alert(
-                `🎉 Login Profile Created Successfully!\n\nCredentials have been COPIED to your clipboard:\n\n${credentialsText}\n\nYou can now share this directly with the user.`
-            );
+            alert(`Login Profile Created!\n${emailNote}\n\nCredentials copied to clipboard:\n${credentialsText}`);
             close();
         }
     });
@@ -2774,4 +2767,100 @@ async function showAiCreditsHistoryModal(companyId) {
             `;
         }
     }
+}
+
+async function provisionAccountAutomated({ email, name, companyId, companyName }) {
+    const token = auth.currentUser ? await auth.currentUser.getIdToken() : "";
+    try {
+        const res = await fetch("/api/admin/provision-account", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                ...(token ? { Authorization: `Bearer ${token}` } : {})
+            },
+            body: JSON.stringify({ email, name, companyId, companyName, sendEmail: true })
+        });
+        if (res.ok) {
+            return await res.json();
+        }
+        const errData = await res.json().catch(() => ({}));
+        if (res.status !== 404) {
+            throw new Error(errData.error || "Provisioning API failed.");
+        }
+    } catch (err) {
+        if (!String(err.message || "").includes("Failed to fetch")) {
+            throw err;
+        }
+    }
+
+    // Local live-server fallback when /api is not mounted
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#";
+    const arr = new Uint8Array(12);
+    crypto.getRandomValues(arr);
+    const tempPassword = Array.from(arr, (v) => chars[v % chars.length]).join("");
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, tempPassword);
+    return {
+        uid: cred.user.uid,
+        email,
+        isNewAuth: true,
+        tempPassword,
+        emailResult: { sent: false, reason: "Local dev server (/api not active)" }
+    };
+}
+
+function renderCheckpointEditor(checkpoints = []) {
+    const rows = (Array.isArray(checkpoints) ? checkpoints : DEFAULT_CHECKPOINTS).map((cp, idx) => `
+        <div class="checkpoint-row grid grid-cols-12 gap-2 items-center bg-slate-50 p-2.5 rounded-xl border border-slate-200" data-key="${escapeHtml(cp.key || `custom_${idx}`)}">
+            <input class="cp-label col-span-5 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800" value="${escapeHtml(cp.label || "")}" placeholder="Checkpoint label" />
+            <input class="cp-included col-span-3 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800" type="number" min="0" value="${Number(cp.includedUnits || 0)}" title="Included units" placeholder="Incl." />
+            <input class="cp-price col-span-3 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800" type="number" min="0" value="${Number(cp.unitPrice || 0)}" title="Extra ₹/unit" placeholder="₹/unit" />
+            <button type="button" onclick="this.closest('.checkpoint-row').remove()" class="col-span-1 text-slate-400 hover:text-red-500 text-xs" title="Remove"><i class="fas fa-times"></i></button>
+            ${cp.used !== undefined ? `<div class="col-span-12 text-[10px] text-slate-500">Current usage: <strong>${cp.used}</strong> • Overage: <strong>${cp.overage}</strong> (₹${Number(cp.charge || 0).toLocaleString("en-IN")})</div>` : ""}
+        </div>
+    `).join("");
+
+    return `
+        <div class="grid gap-2 mt-3 pt-3 border-t border-slate-200">
+            <div class="flex items-center justify-between">
+                <label class="text-sm font-bold text-slate-700">Custom Usage Checkpoints (Extra Charges)</label>
+                <button type="button" onclick="window.addCheckpointRow()" class="text-xs font-bold text-pink-600 hover:underline">+ Add Checkpoint</button>
+            </div>
+            <div class="grid grid-cols-12 gap-2 px-2.5 text-[10px] font-bold uppercase text-slate-400">
+                <span class="col-span-5">Feature / Checkpoint</span>
+                <span class="col-span-3">Included</span>
+                <span class="col-span-3">Extra ₹/Unit</span>
+            </div>
+            <div id="checkpointEditorList" class="grid gap-2">${rows}</div>
+        </div>
+    `;
+}
+
+window.addCheckpointRow = () => {
+    const list = document.getElementById("checkpointEditorList");
+    if (!list) return;
+    const row = document.createElement("div");
+    row.className = "checkpoint-row grid grid-cols-12 gap-2 items-center bg-slate-50 p-2.5 rounded-xl border border-slate-200";
+    row.setAttribute("data-key", `custom_${Date.now()}`);
+    row.innerHTML = `
+        <input class="cp-label col-span-5 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800" placeholder="e.g. Custom Integration" />
+        <input class="cp-included col-span-3 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800" type="number" min="0" value="0" placeholder="Incl." />
+        <input class="cp-price col-span-3 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800" type="number" min="0" value="500" placeholder="₹/unit" />
+        <button type="button" onclick="this.closest('.checkpoint-row').remove()" class="col-span-1 text-slate-400 hover:text-red-500 text-xs" title="Remove"><i class="fas fa-times"></i></button>
+    `;
+    list.appendChild(row);
+};
+
+function readCheckpointEditor() {
+    const rows = Array.from(document.querySelectorAll("#checkpointEditorList .checkpoint-row"));
+    return rows.map((row) => {
+        const label = row.querySelector(".cp-label")?.value.trim() || "Custom Checkpoint";
+        const key = row.getAttribute("data-key") || label.toLowerCase().replace(/[^a-z0-9_]+/g, "_");
+        return {
+            key,
+            label,
+            includedUnits: Number(row.querySelector(".cp-included")?.value || 0),
+            unitPrice: Number(row.querySelector(".cp-price")?.value || 0),
+            active: true
+        };
+    });
 }

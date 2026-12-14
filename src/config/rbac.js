@@ -1,8 +1,6 @@
 export const PERMISSIONS = {
     fullAccess: "full_access",
     hire: "hire",
-    perform: "perform",
-    core: "core",
     ai: "ai"
 };
 
@@ -15,7 +13,7 @@ export const ROLE_DEFINITIONS = {
     hr_operations: {
         id: "hr_operations",
         label: "HR Operations",
-        permissions: [PERMISSIONS.hire, PERMISSIONS.perform, PERMISSIONS.core, PERMISSIONS.ai]
+        permissions: [PERMISSIONS.hire, PERMISSIONS.ai]
     },
     recruiter: {
         id: "recruiter",
@@ -26,8 +24,6 @@ export const ROLE_DEFINITIONS = {
 
 export const MODULE_REQUIREMENTS = {
     hire: [PERMISSIONS.hire],
-    perform: [PERMISSIONS.perform],
-    core: [PERMISSIONS.core],
     ai: [PERMISSIONS.ai]
 };
 
