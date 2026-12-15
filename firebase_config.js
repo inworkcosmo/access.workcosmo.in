@@ -14,6 +14,7 @@ export const firebaseConfig = {
     measurementId: "G-TJH9MJCZHC"
 };
 
+
 // Initialize Firebase
 const app = initializeApp(firebaseConfig);
 
