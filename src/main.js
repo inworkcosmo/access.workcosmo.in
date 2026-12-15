@@ -2771,6 +2771,7 @@ async function showAiCreditsHistoryModal(companyId) {
 
 async function provisionAccountAutomated({ email, name, companyId, companyName }) {
     const token = auth.currentUser ? await auth.currentUser.getIdToken() : "";
+    let fallbackReason = "Server provisioning API unavailable";
     try {
         const res = await fetch("/api/admin/provision-account", {
             method: "POST",
@@ -2784,28 +2785,48 @@ async function provisionAccountAutomated({ email, name, companyId, companyName }
             return await res.json();
         }
         const errData = await res.json().catch(() => ({}));
-        if (res.status !== 404) {
-            throw new Error(errData.error || "Provisioning API failed.");
+        if (res.status >= 400 && res.status < 500 && res.status !== 404) {
+            throw new Error(errData.error || "Provisioning API rejected request.");
         }
+        fallbackReason = errData.error || `API returned ${res.status}`;
     } catch (err) {
-        if (!String(err.message || "").includes("Failed to fetch")) {
+        if (!String(err.message || "").includes("Failed to fetch") && !String(err.message || "").includes("NetworkError")) {
             throw err;
         }
+        fallbackReason = "Local dev server (/api not active)";
     }
 
-    // Local live-server fallback when /api is not mounted
+    // Fallback to client-side secondaryAuth when /api/admin/provision-account is not configured or local
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#";
     const arr = new Uint8Array(12);
     crypto.getRandomValues(arr);
     const tempPassword = Array.from(arr, (v) => chars[v % chars.length]).join("");
-    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, tempPassword);
-    return {
-        uid: cred.user.uid,
-        email,
-        isNewAuth: true,
-        tempPassword,
-        emailResult: { sent: false, reason: "Local dev server (/api not active)" }
-    };
+
+    try {
+        const cred = await createUserWithEmailAndPassword(secondaryAuth, email, tempPassword);
+        return {
+            uid: cred.user.uid,
+            email,
+            isNewAuth: true,
+            tempPassword,
+            emailResult: { sent: false, reason: fallbackReason }
+        };
+    } catch (authError) {
+        if (authError.code === "auth/email-already-in-use") {
+            const uid = prompt(
+                "An authentication account with this email already exists.\nEnter their existing Firebase UID to link it (or click Cancel):"
+            );
+            if (!uid) throw new Error("Provisioning cancelled.");
+            return {
+                uid: uid.trim(),
+                email,
+                isNewAuth: false,
+                tempPassword: null,
+                emailResult: { sent: false, reason: fallbackReason }
+            };
+        }
+        throw authError;
+    }
 }
 
 function renderCheckpointEditor(checkpoints = []) {

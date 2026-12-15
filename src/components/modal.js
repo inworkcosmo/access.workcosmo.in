@@ -1,4 +1,5 @@
 import { escapeHtml } from "../utils/format.js";
+import { toast } from "../utils/toast.js";
 
 /**
  * A generic modal system for forms and confirmations.
@@ -56,6 +57,7 @@ export function openModal(options) {
                 await onSubmit(e, document.getElementById("modal-form"), close);
             } catch (error) {
                 console.error(error);
+                toast(error?.message || "Action failed.", true);
             } finally {
                 if (document.getElementById("modal-submit")) {
                     submitBtn.disabled = false;
@@ -74,6 +76,7 @@ export function openModal(options) {
                 await onSubmit(e, null, close);
             } catch (error) {
                 console.error(error);
+                toast(error?.message || "Action failed.", true);
             } finally {
                 if (document.getElementById("modal-submit")) {
                     submitBtn.disabled = false;
