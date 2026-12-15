@@ -2784,11 +2784,13 @@ async function provisionAccountAutomated({ email, name, companyId, companyName }
         if (res.ok) {
             return await res.json();
         }
-        const errData = await res.json().catch(() => ({}));
+        const rawText = await res.text().catch(() => "");
+        let errData = {};
+        try { errData = JSON.parse(rawText); } catch (_) {}
         if (res.status >= 400 && res.status < 500 && res.status !== 404) {
             throw new Error(errData.error || "Provisioning API rejected request.");
         }
-        fallbackReason = errData.error || `API returned ${res.status}`;
+        fallbackReason = errData.error || (rawText ? rawText.slice(0, 120) : `API returned ${res.status}`);
     } catch (err) {
         if (!String(err.message || "").includes("Failed to fetch") && !String(err.message || "").includes("NetworkError")) {
             throw err;

@@ -1,8 +1,16 @@
 import crypto from "crypto";
 import admin from "firebase-admin";
 
-if (!admin.apps.length && process.env.FIREBASE_SERVICE_ACCOUNT) {
-  const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+function initAdmin() {
+  if (admin.apps.length) return;
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
+  if (!raw) {
+    throw new Error("FIREBASE_SERVICE_ACCOUNT is not configured in Vercel Environment Variables.");
+  }
+  const serviceAccount = JSON.parse(raw);
+  if (serviceAccount.private_key) {
+    serviceAccount.private_key = serviceAccount.private_key.replace(/\\n/g, "\n");
+  }
   admin.initializeApp({
     credential: admin.credential.cert(serviceAccount),
   });
@@ -62,9 +70,7 @@ export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
 
   try {
-    if (!admin.apps.length) {
-      return res.status(500).json({ error: "FIREBASE_SERVICE_ACCOUNT is not configured on the server." });
-    }
+    initAdmin();
 
     const db = admin.firestore();
     const authHeader = req.headers.authorization || "";
